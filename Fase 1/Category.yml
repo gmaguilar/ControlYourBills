@@ -1,0 +1,451 @@
+openapi: 3.0.3
+
+info:
+  title: Category API
+  description: |
+    API for managing the categories and subcategories of the authenticated user.
+    Categories are private to each user and are used to classify bills
+    (a bill references one category through its `categoryId`).
+
+    **Identity and ownership.** The owner of a category is always the user
+    identified by the `sub` claim of the validated access token. Categories of
+    other users, and inactive categories, are reported as not found (404) so that
+    their existence is not disclosed.
+
+    **Hierarchy.** Two levels: main categories and subcategories. A subcategory
+    must reference an active main category of the same user. The hierarchy cannot
+    be changed after creation.
+
+    **Name uniqueness.** Names are unique per user among active categories,
+    regardless of hierarchy, ignoring case and leading or trailing spaces.
+    The name of a deactivated category can be reused.
+
+    **Consumers.** The Bills service calls `GET /category/{categoryId}` with the
+    user's token to check that a category can be assigned to a bill.
+
+    **Changelog 1.1.0**
+    - `GET /category/{categoryId}/bills` is paginated (`page`, `size`, `X-Total-Count`).
+    - `DELETE /category/{categoryId}` may return 503 when the Bills service is unavailable.
+    - 400 (malformed identifier) and 403 (token without user role) documented.
+    - Length constraints added to name and description.
+    - Name uniqueness clarified (active categories, case-insensitive).
+    - Error responses unified through `common.yml`.
+  version: 1.1.0
+
+servers:
+  - url: "http://localhost:8086"
+    description: Local development server.
+
+tags:
+  - name: Category
+    description: Operations related to managing categories.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /category:
+    post:
+      tags:
+        - Category
+      summary: Create a category.
+      description: |
+        Creates a new category owned by the authenticated user.
+
+        For a main category, isMain must be true (default) and categoryMainId
+        must be omitted or null.
+
+        For a subcategory, isMain must be false and categoryMainId must reference
+        an active main category of the same user. Inconsistent combinations, or a
+        parent that is itself a subcategory, return 400. A parent that does not
+        exist, is inactive or belongs to another user returns 404.
+      operationId: createCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+            example:
+              name: Groceries
+              description: Food and household shopping.
+              isMain: true
+      responses:
+        '201':
+          description: Category successfully created.
+          headers:
+            Location:
+              $ref: 'common.yml#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          description: Invalid category data or inconsistent category hierarchy.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          description: The specified main category does not exist or is not accessible.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '409':
+          description: |
+            An active category with the same name already exists
+            for this user, regardless of category hierarchy.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+              example:
+                code: 409
+                message: Category name already exists.
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+    get:
+      tags:
+        - Category
+      summary: Retrieve all categories.
+      description: |
+        Retrieves all active categories of the authenticated user, ordered by name.
+        Inactive categories are excluded. Not paginated: the set of categories of
+        a user is small and clients need it complete to build the hierarchy.
+      operationId: getAllCategories
+      responses:
+        '200':
+          description: List of active categories.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+  /category/{categoryId}:
+    parameters:
+      - $ref: '#/components/parameters/CategoryId'
+
+    get:
+      tags:
+        - Category
+      summary: Retrieve a category by ID.
+      description: |
+        Retrieves an active category of the authenticated user.
+        Inactive categories and categories of other users are treated as not found.
+        The Bills service uses this operation to validate categories.
+      operationId: getCategoryById
+      responses:
+        '200':
+          description: Requested category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          description: Category not found, inactive or owned by another user.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+    put:
+      tags:
+        - Category
+      summary: Update a category by ID.
+      description: |
+        Replaces the name and description of an active category of the
+        authenticated user. Names must remain unique among the user's active
+        categories. The category hierarchy cannot be changed through this operation.
+      operationId: updateCategoryById
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryUpdateRequest'
+      responses:
+        '200':
+          description: Category successfully updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          description: Category not found, inactive or owned by another user.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '409':
+          description: Another active category of the user already uses this name.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+    delete:
+      tags:
+        - Category
+      summary: Deactivate (soft-delete) a category by ID.
+      description: |
+        Marks the category as inactive instead of permanently deleting it and
+        returns it. Only the owner can perform this operation.
+        A main category cannot be deactivated while it has active subcategories.
+        A category cannot be deactivated while it has active bills; this is
+        checked against the Bills service with the user's token.
+      operationId: deleteCategoryById
+      responses:
+        '200':
+          description: Category successfully deactivated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+              example:
+                categoryId: 123e4567-e89b-12d3-a456-426614174001
+                name: Groceries
+                description: Food and household shopping.
+                createdAt: '2026-10-24T00:00:00Z'
+                userId: 123e4567-e89b-12d3-a456-426614174002
+                isActive: false
+                isMain: true
+                categoryMainId: null
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          description: Category not found, already inactive or owned by another user.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '409':
+          description: The category has active subcategories or active bills.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+              example:
+                code: 409
+                message: The category has active bills.
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+  /category/{categoryId}/bills:
+    parameters:
+      - $ref: '#/components/parameters/CategoryId'
+
+    get:
+      tags:
+        - Category
+      summary: Retrieve bills associated with a category (paginated).
+      description: |
+        Retrieves the active bills associated with an active category of the
+        authenticated user. The Category service obtains them from the Bills
+        service (`GET /bill?categoryId=...`) forwarding the user's token and
+        returns the total in `X-Total-Count`.
+      operationId: getBillsByCategoryId
+      parameters:
+        - $ref: 'common.yml#/components/parameters/Page'
+        - $ref: 'common.yml#/components/parameters/Size'
+      responses:
+        '200':
+          description: Page of bills associated with the category.
+          headers:
+            X-Total-Count:
+              $ref: 'common.yml#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BillSummary'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          description: Category not found, inactive or owned by another user.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '502':
+          $ref: 'common.yml#/components/responses/BadGateway'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+components:
+  parameters:
+    CategoryId:
+      name: categoryId
+      in: path
+      required: true
+      description: Unique identifier of the category.
+      schema:
+        type: string
+        format: uuid
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT access token (RS256) issued by the Users service
+        (`POST /auth/login`). The category owner is the `sub` claim.
+
+  schemas:
+    Category:
+      type: object
+      description: Category representation returned by the API.
+      properties:
+        categoryId:
+          type: string
+          format: uuid
+          description: Unique identifier of the category.
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Name of the category.
+        description:
+          type: string
+          maxLength: 255
+          description: Description of the category (may be empty).
+        createdAt:
+          type: string
+          format: date-time
+          description: Timestamp when the category was created.
+        userId:
+          type: string
+          format: uuid
+          description: Identifier of the user who owns the category.
+        isActive:
+          type: boolean
+          default: true
+          description: Indicates whether the category is active.
+        isMain:
+          type: boolean
+          default: true
+          description: True for main categories and false for subcategories.
+        categoryMainId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Identifier of the parent main category.
+            Null for main categories. Required for subcategories.
+      required:
+        - categoryId
+        - name
+        - description
+        - createdAt
+        - userId
+        - isActive
+        - isMain
+
+    CategoryRequest:
+      type: object
+      description: Data required to create a category.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Name of the category (trimmed; unique among the user's active categories).
+        description:
+          type: string
+          maxLength: 255
+          description: Description of the category (may be empty).
+        isMain:
+          type: boolean
+          default: true
+          description: Indicates whether the category is a main category.
+        categoryMainId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Parent main category ID. Must be provided for subcategories.
+            Must be omitted or null for main categories.
+      required:
+        - name
+        - description
+
+    CategoryUpdateRequest:
+      type: object
+      description: Data required to update a category.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Updated category name.
+        description:
+          type: string
+          maxLength: 255
+          description: Updated category description (may be empty).
+      required:
+        - name
+        - description
+
+    BillSummary:
+      type: object
+      description: Summary of a bill associated with a category (projection of the Bills `Bill` schema).
+      properties:
+        billId:
+          type: string
+          format: uuid
+        quantity:
+          type: number
+          multipleOf: 0.01
+        description:
+          type: string
+        creationDate:
+          type: string
+          format: date-time
+      required:
+        - billId
+        - quantity
+        - description
+        - creationDate

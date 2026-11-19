@@ -1,0 +1,837 @@
+openapi: 3.0.3
+
+info:
+  title: Bill API
+  description: |
+    API for managing the bills (expenses) of the authenticated user: creating,
+    listing with filters and pagination, updating, deleting (logical delete),
+    changing the status, sharing with one other user and exporting.
+
+    **Identity and ownership.** The owner of a bill is always the user identified
+    by the `sub` claim of the validated access token. Users can only access their
+    own bills. The `userId` fields and parameters that still appear in this
+    contract are deprecated: they are optional and, when present, must match the
+    authenticated user, otherwise 403 is returned.
+
+    **Category validation.** When a bill is created or its category changes, the
+    Bills service calls `GET /category/{categoryId}` on the Category service,
+    forwarding the user's token. The category must exist, be active and belong to
+    the user; otherwise 400 is returned. Listing and exporting do not call the
+    Category service.
+
+    **qtyWasted synchronization.** Whenever a bill is created, updated or deleted
+    (and, when implemented, shared), the Bills service recalculates the absolute
+    qtyWasted of every affected user and sends it to
+    `PATCH /users/{userId}/qty-wasted` with a service token. The value replaces
+    the stored one, so the operation is idempotent. A shared bill is split
+    equally between the owner and the partaker; any remaining cent is assigned to
+    the owner. Status changes do not affect qtyWasted. If the Users service is
+    unavailable or returns an error, the operation is rolled back and 503 is
+    returned.
+
+    **Changelog 1.1.0**
+    - `BillRequest.userId`, `listBill.userId` and `exportBillList.userId` are
+      optional and deprecated.
+    - `listBill` is paginated (`page`, `size`, `X-Total-Count`).
+    - Filtering by an unknown or foreign `categoryId` returns an empty list
+      instead of 400 (the Category service is not called when listing).
+    - Date filters are ISO-8601 instants; open ranges allowed.
+    - Monetary amounts are decimal numbers with two decimals (no `format: double`).
+    - `GET /bill/{userId}/budget` is deprecated in favour of
+      `GET /users/{userId}/budget` (Users service).
+    - Response codes reviewed and error responses unified through `common.yml`.
+  version: 1.1.0
+
+servers:
+  - url: "http://localhost:8082"
+    description: Local development server.
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: bill
+    description: Operations related to bills.
+  - name: status
+    description: Operations related to bill statuses.
+  - name: share
+    description: Operations related to sharing bills.
+  - name: budget
+    description: Operations related to user budgets.
+  - name: export
+    description: Operations related to exporting bills.
+
+paths:
+  /bill:
+    post:
+      tags:
+        - bill
+      summary: Create a bill.
+      description: >
+        Creates a new bill owned by the authenticated user, with status PENDIENTE
+        and active. The category is validated against the Category service and the
+        user's qtyWasted is synchronized with the Users service (see the API
+        description). The deprecated `userId` field, if sent, must match the
+        authenticated user.
+      operationId: createBill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillRequest'
+            example:
+              quantity: 1.50
+              description: "Compra semanal"
+              categoryId: "123e4567-e89b-12d3-a456-426614174000"
+              paymentMethod: "EFECTIVO"
+      responses:
+        '201':
+          description: Bill created.
+          headers:
+            Location:
+              $ref: 'common.yml#/components/headers/Location'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bill'
+              example:
+                billId: "123e4567-e89b-12d3-a456-426614174000"
+                userId: "123e4567-e89b-12d3-a456-426614174000"
+                quantity: 1.50
+                description: "Compra semanal"
+                categoryId: "123e4567-e89b-12d3-a456-426614174000"
+                status: "PENDIENTE"
+                paymentMethod: "EFECTIVO"
+                shared: false
+                partaker: null
+                creationDate: "2026-10-24T00:00:00Z"
+                updateDate: "2026-10-24T00:00:00Z"
+                deleteDate: null
+                isActive: true
+        '400':
+          description: >
+            Invalid bill data, or the category does not exist, is inactive or
+            belongs to another user.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+              example:
+                code: 400
+                message: "The category does not exist or is not available."
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          description: The deprecated `userId` does not match the authenticated user, or the token is not a user token.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+              example:
+                code: 403
+                message: "Forbidden."
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+    get:
+      tags:
+        - bill
+      summary: List and filter the authenticated user's bills (paginated).
+      description: >
+        Returns the bills owned by the authenticated user, ordered by
+        creationDate descending and billId descending. Filters are optional and
+        combined with AND. Without filters, the active bills are returned.
+        `initialDate` and `finalDate` are inclusive ISO-8601 instants applied to
+        creationDate; either can be omitted to leave the range open.
+        `initialDate` after `finalDate`, or `quantityMin` greater than
+        `quantityMax`, returns 400. `categoryId` matches exactly (subcategories
+        are not included); an unknown or foreign category returns an empty list.
+        `text` is matched case-insensitively against the description.
+        The total number of matching bills is returned in `X-Total-Count`.
+      operationId: listBill
+      parameters:
+        - name: userId
+          in: query
+          deprecated: true
+          description: >
+            Deprecated. The owner is taken from the access token. If present,
+            it must match the authenticated user, otherwise 403 is returned.
+          schema:
+            type: string
+            format: uuid
+            example: "123e4567-e89b-12d3-a456-426614174000"
+        - name: categoryId
+          in: query
+          description: Exact category of the bills.
+          schema:
+            type: string
+            format: uuid
+            example: "123e4567-e89b-12d3-a456-426614174000"
+        - name: status
+          in: query
+          description: Status of the bills.
+          schema:
+            $ref: '#/components/schemas/StatusBill'
+        - name: paymentMethod
+          in: query
+          description: Payment method of the bills.
+          schema:
+            $ref: '#/components/schemas/PaymentMethod'
+        - name: initialDate
+          in: query
+          description: Inclusive lower bound for creationDate (ISO-8601 date-time).
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-01T00:00:00Z'
+        - name: finalDate
+          in: query
+          description: Inclusive upper bound for creationDate (ISO-8601 date-time).
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-31T23:59:59Z'
+        - name: quantityMin
+          in: query
+          description: Minimum bill quantity (inclusive).
+          schema:
+            type: number
+            minimum: 0
+        - name: quantityMax
+          in: query
+          description: Maximum bill quantity (inclusive).
+          schema:
+            type: number
+            minimum: 0
+        - name: text
+          in: query
+          description: Case-insensitive text contained in the description.
+          schema:
+            type: string
+            maxLength: 100
+            example: "Dinner with friends"
+        - name: partakerId
+          in: query
+          description: User the bills are shared with.
+          schema:
+            type: string
+            format: uuid
+            example: "123e4567-e89b-12d3-a456-426614174000"
+        - name: isActive
+          in: query
+          description: true returns active bills, false returns deleted bills.
+          schema:
+            type: boolean
+            default: true
+        - $ref: 'common.yml#/components/parameters/Page'
+        - $ref: 'common.yml#/components/parameters/Size'
+      responses:
+        '200':
+          description: Page of bills (possibly empty).
+          headers:
+            X-Total-Count:
+              $ref: 'common.yml#/components/headers/XTotalCount'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Bill'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          description: The deprecated `userId` does not match the authenticated user, or the token is not a user token.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+  /bill/{billId}:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+
+    get:
+      tags:
+        - bill
+      summary: Get a bill by its ID.
+      description: >
+        Returns a bill owned by the authenticated user, active or deleted.
+        A bill owned by another user returns 403.
+      operationId: getBillById
+      responses:
+        '200':
+          description: Bill found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bill'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          $ref: 'common.yml#/components/responses/NotFound'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+    put:
+      tags:
+        - bill
+      summary: Update a bill.
+      description: >
+        Replaces the editable data of an active bill owned by the authenticated
+        user: quantity, description, categoryId and paymentMethod. The owner,
+        status and sharing cannot be changed here. If the category changes, it is
+        validated against the Category service (400 if it is not usable).
+        The owner's qtyWasted (and the partaker's, if shared) is synchronized with
+        the Users service. A deleted or nonexistent bill returns 404; a bill
+        owned by another user returns 403; a concurrent modification returns 409.
+      operationId: updateBill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BillUpdateRequest'
+      responses:
+        '200':
+          description: Bill updated.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bill'
+        '400':
+          description: >
+            Invalid bill data, or the new category does not exist, is inactive or
+            belongs to another user.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          $ref: 'common.yml#/components/responses/NotFound'
+        '409':
+          description: The bill was modified concurrently. Retry with fresh data.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+    delete:
+      tags:
+        - bill
+      summary: Delete a bill (logical delete).
+      description: >
+        Marks an active bill owned by the authenticated user as deleted
+        (isActive=false, deleteDate set) and returns it. The qtyWasted of the
+        affected users is synchronized with the Users service. A nonexistent or
+        already deleted bill returns 404; a bill owned by another user returns 403.
+      operationId: deleteBill
+      responses:
+        '200':
+          description: Bill deleted. The deleted bill is returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bill'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          $ref: 'common.yml#/components/responses/NotFound'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+  /bill/{billId}/status:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+
+    patch:
+      tags:
+        - status
+      summary: Change the status of a bill.
+      description: >
+        Replaces the status of an active bill owned by the authenticated user.
+        Status changes do not affect qtyWasted.
+      operationId: changestatus
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangestatusRequest'
+            example:
+              status: "PAGADO"
+      responses:
+        '200':
+          description: Status changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bill'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          $ref: 'common.yml#/components/responses/NotFound'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+  /bill/{billId}/share:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+
+    post:
+      tags:
+        - share
+      summary: Share a bill with one user.
+      description: >
+        Shares an active bill owned by the authenticated user with exactly one
+        other user (the partaker). The quantity is split equally between owner
+        and partaker; any remaining cent is assigned to the owner. The qtyWasted
+        of both users is synchronized with the Users service; if the Users
+        service reports that the partaker does not exist, 400 is returned.
+        Sharing with oneself returns 400 and sharing an already shared bill
+        returns 409.
+      operationId: shareBill
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShareBillRequest'
+            example:
+              partaker:
+                userId: "123e4567-e89b-12d3-a456-426614174001"
+      responses:
+        '200':
+          description: Bill shared. `shared` is true and `partaker` contains the userId.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bill'
+        '400':
+          description: Invalid data, sharing with oneself, or the partaker does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          $ref: 'common.yml#/components/responses/NotFound'
+        '409':
+          description: The bill is already shared.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+  /bill/{billId}/partaker:
+    parameters:
+      - $ref: '#/components/parameters/BillId'
+
+    get:
+      tags:
+        - share
+      summary: Get the partaker of a bill.
+      description: >
+        Returns the partaker of a bill owned by the authenticated user. A bill can
+        be shared with a single user, so one object is returned. If the bill does
+        not exist or is not shared, 404 is returned.
+      operationId: getPartaker
+      responses:
+        '200':
+          description: Partaker of the bill.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PartakerBudget'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          description: The bill does not exist or is not shared.
+          content:
+            application/json:
+              schema:
+                $ref: 'common.yml#/components/schemas/Error'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+  /bill/{userId}/budget:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        description: Must match the authenticated user, otherwise 403 is returned.
+        schema:
+          type: string
+          format: uuid
+          example: "123e4567-e89b-12d3-a456-426614174000"
+
+    get:
+      tags:
+        - budget
+      summary: Get available budget (deprecated).
+      deprecated: true
+      description: >
+        Deprecated: use `GET /users/{userId}/budget` of the Users service, which
+        already returns budget, qtyWasted and availableBudget.
+        Returns the budget, the quantity wasted and the available budget of the
+        authenticated user, obtained from the Users service.
+      operationId: getBudget
+      responses:
+        '200':
+          description: Budget of the user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Budget'
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '404':
+          $ref: 'common.yml#/components/responses/NotFound'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+        '503':
+          $ref: 'common.yml#/components/responses/ServiceUnavailable'
+
+  /bill/export:
+    get:
+      tags:
+        - export
+      summary: Export the authenticated user's bills.
+      description: >
+        Exports the bills owned by the authenticated user that match the filters
+        (same semantics as `listBill`, without pagination) as CSV or XLSX,
+        depending on the `Accept` header. An empty export is returned when no
+        bills match.
+      operationId: exportBillList
+      parameters:
+        - name: userId
+          in: query
+          required: false
+          deprecated: true
+          description: >
+            Deprecated. The owner is taken from the access token. If present,
+            it must match the authenticated user, otherwise 403 is returned.
+          schema:
+            type: string
+            format: uuid
+            example: "123e4567-e89b-12d3-a456-426614174000"
+        - name: initialDate
+          in: query
+          description: Inclusive lower bound for creationDate (ISO-8601 date-time).
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-01T00:00:00Z'
+        - name: finalDate
+          in: query
+          description: Inclusive upper bound for creationDate (ISO-8601 date-time).
+          schema:
+            type: string
+            format: date-time
+            example: '2026-10-31T23:59:59Z'
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/StatusBill'
+        - name: paymentMethod
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentMethod'
+        - name: categoryId
+          in: query
+          description: Exact category of the bills.
+          schema:
+            type: string
+            format: uuid
+            example: "123e4567-e89b-12d3-a456-426614174000"
+      responses:
+        '200':
+          description: Exported bills.
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: 'common.yml#/components/responses/BadRequest'
+        '401':
+          $ref: 'common.yml#/components/responses/Unauthorized'
+        '403':
+          $ref: 'common.yml#/components/responses/Forbidden'
+        '500':
+          $ref: 'common.yml#/components/responses/InternalServerError'
+
+components:
+  parameters:
+    BillId:
+      name: billId
+      in: path
+      required: true
+      description: The ID of the bill.
+      schema:
+        type: string
+        format: uuid
+        example: "123e4567-e89b-12d3-a456-426614174000"
+
+  schemas:
+    Bill:
+      type: object
+      required:
+        - billId
+        - userId
+        - quantity
+        - description
+        - categoryId
+        - status
+        - paymentMethod
+        - shared
+        - creationDate
+        - updateDate
+        - isActive
+      properties:
+        billId:
+          type: string
+          format: uuid
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        userId:
+          type: string
+          format: uuid
+          description: ID of the bill owner.
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        quantity:
+          type: number
+          minimum: 0.01
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          example: 1.50
+        description:
+          type: string
+          maxLength: 255
+          example: "Compra semanal"
+        categoryId:
+          type: string
+          format: uuid
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        status:
+          $ref: '#/components/schemas/StatusBill'
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+        shared:
+          type: boolean
+          description: Indicates whether the bill is shared with another user.
+          example: false
+        partaker:
+          allOf:
+            - $ref: '#/components/schemas/PartakerBudget'
+          nullable: true
+          description: The user participating in the bill. Null when the bill is not shared.
+        creationDate:
+          type: string
+          format: date-time
+          example: '2026-10-24T00:00:00Z'
+        updateDate:
+          type: string
+          format: date-time
+          example: '2026-10-24T00:00:00Z'
+        deleteDate:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        isActive:
+          type: boolean
+          description: Indicates whether the bill is active (false when deleted).
+          example: true
+
+    BillRequest:
+      type: object
+      required:
+        - quantity
+        - description
+        - categoryId
+        - paymentMethod
+      properties:
+        userId:
+          type: string
+          format: uuid
+          deprecated: true
+          description: >
+            Deprecated. The owner is taken from the access token. If present,
+            it must match the authenticated user, otherwise 403 is returned.
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        quantity:
+          type: number
+          minimum: 0.01
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          description: Positive amount with at most two decimals.
+          example: 1.50
+        description:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: "Compra semanal"
+        categoryId:
+          type: string
+          format: uuid
+          description: Active category owned by the authenticated user.
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    BillUpdateRequest:
+      type: object
+      required:
+        - quantity
+        - description
+        - categoryId
+        - paymentMethod
+      properties:
+        quantity:
+          type: number
+          minimum: 0.01
+          maximum: 9999999999.99
+          multipleOf: 0.01
+          description: Positive amount with at most two decimals.
+          example: 1.50
+        description:
+          type: string
+          minLength: 1
+          maxLength: 255
+          example: "Compra semanal"
+        categoryId:
+          type: string
+          format: uuid
+          description: Active category owned by the authenticated user.
+          example: "123e4567-e89b-12d3-a456-426614174000"
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    StatusBill:
+      type: string
+      enum:
+        - PENDIENTE
+        - PAGADO
+        - CANCELADO
+        - RECLAMADO
+        - DEVUELTO
+      example: PENDIENTE
+
+    PaymentMethod:
+      type: string
+      enum:
+        - EFECTIVO
+        - TARJETA
+        - BIZUM
+        - TRANSFERENCIA
+        - OTRO
+      example: EFECTIVO
+
+    ChangestatusRequest:
+      type: object
+      description: Request payload for changing the status of a bill.
+      required:
+        - status
+      properties:
+        status:
+          allOf:
+            - $ref: '#/components/schemas/StatusBill'
+
+    ShareBillRequest:
+      type: object
+      description: Request payload for sharing a bill with one user.
+      required:
+        - partaker
+      properties:
+        partaker:
+          $ref: '#/components/schemas/PartakerBudget'
+
+    PartakerBudget:
+      type: object
+      description: User a bill is shared with.
+      required:
+        - userId
+      properties:
+        userId:
+          type: string
+          format: uuid
+          description: ID of the user participating in the bill.
+          example: "123e4567-e89b-12d3-a456-426614174001"
+
+    Budget:
+      type: object
+      deprecated: true
+      description: Deprecated together with `GET /bill/{userId}/budget`.
+      required:
+        - budget
+        - wasted
+        - availableBudget
+      properties:
+        budget:
+          type: number
+          multipleOf: 0.01
+          example: 1000.00
+        wasted:
+          type: number
+          multipleOf: 0.01
+          example: 500.00
+        availableBudget:
+          type: number
+          multipleOf: 0.01
+          example: 500.00
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        JWT access token (RS256) issued by the Users service
+        (`POST /auth/login`). The bill owner is the `sub` claim.

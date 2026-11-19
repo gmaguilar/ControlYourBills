@@ -1,0 +1,8 @@
+/dist
+/node_modules
+/.angular/cache
+/coverage
+.DS_Store
+
+# Clientes HTTP generados desde ../openApi/*.yml (npm run generate:api)
+/src/app/api/

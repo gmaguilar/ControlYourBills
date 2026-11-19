@@ -1,0 +1,27 @@
+{
+  "$schema": "./node_modules/@openapitools/openapi-generator-cli/config.schema.json",
+  "spaces": 2,
+  "generator-cli": {
+    "version": "7.27.0",
+    "generators": {
+      "users": {
+        "generatorName": "typescript-angular",
+        "inputSpec": "../openApi/Users.yml",
+        "output": "src/app/api/users",
+        "additionalProperties": { "hideGenerationTimestamp": true, "ngVersion": "19.0.0", "providedInRoot": true }
+      },
+      "bills": {
+        "generatorName": "typescript-angular",
+        "inputSpec": "../openApi/Bills.yml",
+        "output": "src/app/api/bills",
+        "additionalProperties": { "hideGenerationTimestamp": true, "ngVersion": "19.0.0", "providedInRoot": true }
+      },
+      "categories": {
+        "generatorName": "typescript-angular",
+        "inputSpec": "../openApi/Category.yml",
+        "output": "src/app/api/categories",
+        "additionalProperties": { "hideGenerationTimestamp": true, "ngVersion": "19.0.0", "providedInRoot": true }
+      }
+    }
+  }
+}

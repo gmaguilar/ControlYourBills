@@ -1,0 +1,20 @@
+{
+  "/api/users": {
+    "target": "http://localhost:8084",
+    "secure": false,
+    "changeOrigin": true,
+    "pathRewrite": { "^/api/users": "" }
+  },
+  "/api/bills": {
+    "target": "http://localhost:8082",
+    "secure": false,
+    "changeOrigin": true,
+    "pathRewrite": { "^/api/bills": "" }
+  },
+  "/api/categories": {
+    "target": "http://localhost:8086",
+    "secure": false,
+    "changeOrigin": true,
+    "pathRewrite": { "^/api/categories": "" }
+  }
+}

@@ -1,0 +1,1239 @@
+openapi: 3.0.3
+info:
+  description: |
+    API for user management and authentication. It provides operations for creating, retrieving, updating and deleting users, as well as managing user budgets, groups and authentication. Users must be authenticated to access protected endpoints.
+  title: Users API
+  version: 1.0.0
+servers:
+- description: Local development server.
+  url: http://localhost:8083
+- description: Local HTTPS server for testing.
+  url: https://localhost:8084
+security:
+- bearerAuth: []
+tags:
+- description: Operations related to user management.
+  name: Users
+- description: Operations related to user authentication.
+  name: Authentication
+- description: Operations related to budget management.
+  name: Budget
+- description: Operations related to group management.
+  name: Groups
+paths:
+  /users:
+    get:
+      description: |
+        Retrieves all registered users. Only authenticated administrators can access this endpoint. An empty list is returned when no users exist.
+      operationId: getUsers
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+              - userId: 123e4567-e89b-12d3-a456-426614174000
+                name: John
+                surname: Doe
+                email: john.doe@example.com
+                group: USER
+                creationDate: 2024-06-05T12:00:00Z
+                budget: 1000.0
+                qtyWasted: 500.0
+              schema:
+                items:
+                  $ref: "#/components/schemas/UserResponse"
+                type: array
+          description: Users retrieved successfully.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+        "503":
+          content:
+            application/json:
+              example:
+                message: Service unavailable.
+                code: 503
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service temporarily unavailable.
+      summary: Retrieve all users.
+      tags:
+      - Users
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+    post:
+      description: |
+        Creates a new user. The request must include the user's name, surname, email and password. The group is assigned automatically as USER. The budget and qtyWasted values are initialized to zero.
+      operationId: createUser
+      requestBody:
+        content:
+          application/json:
+            example:
+              name: John
+              surname: Doe
+              email: john.doe@example.com
+              password: securepassword123
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              example:
+                userId: 123e4567-e89b-12d3-a456-426614174000
+                name: John
+                surname: Doe
+                email: john.doe@example.com
+                group: USER
+                creationDate: 2024-06-05T12:00:00Z
+                budget: 0
+                qtyWasted: 0
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: User created successfully.
+        "400":
+          content:
+            application/json:
+              example:
+                message: Invalid request data.
+                code: 400
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid request data.
+        "409":
+          content:
+            application/json:
+              example:
+                message: The email is already registered.
+                code: 409
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: The email is already registered.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+        "503":
+          content:
+            application/json:
+              example:
+                message: Service unavailable.
+                code: 503
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Service temporarily unavailable.
+      security: []
+      summary: Create a new user.
+      tags:
+      - Users
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+  /users/profile:
+    get:
+      description: |
+        Retrieves the profile information of the currently authenticated user.
+      operationId: getUserProfile
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: Profile retrieved successfully.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+        "503":
+          content:
+            application/json:
+              example:
+                message: Service unavailable.
+                code: 503
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Category service or another dependency is unavailable.
+      summary: Get the authenticated user's profile.
+      tags:
+      - Users
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+  /users/{userId}:
+    delete:
+      description: |
+        Deletes a user by their unique ID. Only the user themselves or an administrator can perform this operation. If an users is deleted, their categories and bills will be also deleted
+      operationId: deleteUser
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "204":
+          description: User deleted successfully. No response body is returned.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Delete a user.
+      tags:
+      - Users
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+    get:
+      description: |
+        Retrieves a user by their unique ID. Only the user themselves or an administrator can access this information.
+      operationId: getUserById
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                userId: 123e4567-e89b-12d3-a456-426614174000
+                name: John
+                surname: Doe
+                email: john.doe@example.com
+                group: ADMIN
+                creationDate: 2024-06-05T12:00:00Z
+                budget: 1000.0
+                qtyWasted: 500.0
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: User retrieved successfully.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Get a user by ID.
+      tags:
+      - Users
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+    patch:
+      description: |
+        Updates one or more editable properties of a user. Only the user themselves or an administrator can perform this operation. The user ID, group, creation date, budget and qtyWasted cannot be modified through this endpoint.
+      operationId: updateUser
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            example:
+              name: John
+              surname: Doe
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+          description: User updated successfully.
+        "400":
+          content:
+            application/json:
+              example:
+                message: Invalid request data.
+                code: 400
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid request data.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "409":
+          content:
+            application/json:
+              example:
+                message: The email is already registered.
+                code: 409
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: The email is already registered.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Update an existing user.
+      tags:
+      - Users
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+  /users/{userId}/password:
+    put:
+      description: |
+        Updates the password of a specific user. Only the user themselves or an administrator can perform this operation.
+      operationId: updateUserPassword
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            example:
+              password: newSecurePassword123
+            schema:
+              $ref: "#/components/schemas/UpdatePasswordRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                message: Password updated successfully.
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+          description: Password updated successfully.
+        "400":
+          content:
+            application/json:
+              example:
+                message: Invalid password.
+                code: 400
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid password or request data.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Update user password.
+      tags:
+      - Users
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+  /users/{userId}/budget:
+    get:
+      description: |
+        Retrieves the budget of a specific user. Only the user themselves or an administrator can access this information. The budget cannot be negative.
+      operationId: getUserBudget
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                budget: 1000.5
+              schema:
+                $ref: "#/components/schemas/UserBudgetResponse"
+          description: Budget retrieved successfully.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Get user budget.
+      tags:
+      - Users
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+      - tag: Budget
+    put:
+      description: |
+        Replaces the current budget of a specific user. Only the user themselves or an administrator can perform this operation. The budget must be greater than or equal to zero.
+      operationId: updateUserBudget
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            example:
+              budget: 1500.75
+            schema:
+              $ref: "#/components/schemas/UpdateBudgetRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                budget: 1500.75
+              schema:
+                $ref: "#/components/schemas/UserBudgetResponse"
+          description: Budget updated successfully.
+        "400":
+          content:
+            application/json:
+              example:
+                message: Budget cannot be negative.
+                code: 400
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid budget value.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Update user budget.
+      tags:
+      - Users
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+      - tag: Budget
+  /users/{userId}/qty-wasted:
+    patch:
+      description: |
+        Replaces the current qtyWasted value for a specific user. Only authenticated users with permission to modify the user can perform this operation. The value must be greater than or equal to zero. This endpoint is called by the Bills microservice with a service token and the value is the recalculated total
+      operationId: updateUserQtyWasted
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            example:
+              qtyWasted: 500.0
+            schema:
+              $ref: "#/components/schemas/UpdateQtyWasted"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                qtyWasted: 500.0
+              schema:
+                $ref: "#/components/schemas/QtyWastedResponse"
+          description: qtyWasted updated successfully.
+        "400":
+          content:
+            application/json:
+              example:
+                message: qtyWasted cannot be negative.
+                code: 400
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid qtyWasted value.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Insufficient permissions.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Update user's qtyWasted.
+      tags:
+      - Users
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+  /users/{userId}/group:
+    put:
+      description: |
+        Updates the group assigned to a specific user. Only administrators can perform this operation.
+      operationId: updateUserGroup
+      parameters:
+      - description: The ID of the user.
+        explode: false
+        in: path
+        name: userId
+        required: true
+        schema:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        style: simple
+      requestBody:
+        content:
+          application/json:
+            example:
+              group: ADMIN
+            schema:
+              $ref: "#/components/schemas/UpdateGroupUser"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                group: ADMIN
+              schema:
+                $ref: "#/components/schemas/UserGroupResponse"
+          description: Group updated successfully.
+        "400":
+          content:
+            application/json:
+              example:
+                message: Invalid group.
+                code: 400
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid group value.
+        "401":
+          content:
+            application/json:
+              example:
+                message: Unauthorized.
+                code: 401
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Authentication is required.
+        "403":
+          content:
+            application/json:
+              example:
+                message: Forbidden.
+                code: 403
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Only administrators can change user groups.
+        "404":
+          content:
+            application/json:
+              example:
+                message: User not found.
+                code: 404
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: User not found.
+        "500":
+          content:
+            application/json:
+              example:
+                message: Internal server error.
+                code: 500
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Internal server error.
+      summary: Update user's group.
+      tags:
+      - Users
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Users
+      - tag: Groups
+  /auth/login:
+    post:
+      description: |
+        Authenticates a user using email and password. If the credentials are valid, a JWT access token is returned.
+      operationId: login
+      requestBody:
+        content:
+          application/json:
+            example:
+              email: usuario@example.com
+              password: Password123
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                tokenType: Bearer
+                expiresIn: 3600
+                message: Login successful.
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+          description: Successful login. JWT token returned.
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Invalid input data.
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Incorrect credentials.
+      security: []
+      summary: Log in
+      tags:
+      - Authentication
+      x-content-type: application/json
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Authentication
+  /auth/logout:
+    post:
+      operationId: logout
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MessageResponse"
+          description: Session closed successfully
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+          description: Unauthorized
+      summary: Close session
+      tags:
+      - Authentication
+      x-accepts:
+      - application/json
+      x-tags:
+      - tag: Authentication
+components:
+  parameters:
+    UserId:
+      description: The ID of the user.
+      explode: false
+      in: path
+      name: userId
+      required: true
+      schema:
+        example: 123e4567-e89b-12d3-a456-426614174000
+        format: uuid
+        type: string
+      style: simple
+  schemas:
+    User:
+      properties:
+        userId:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        name:
+          example: John
+          type: string
+        surname:
+          example: Doe
+          type: string
+        email:
+          example: john.doe@example.com
+          format: email
+          type: string
+        password:
+          example: securepassword123
+          format: password
+          type: string
+        group:
+          $ref: "#/components/schemas/UserGroup"
+        creationDate:
+          example: 2024-06-05T12:00:00Z
+          format: date-time
+          type: string
+        budget:
+          example: 1000.0
+          format: double
+          type: number
+        qtyWasted:
+          example: 500.0
+          format: double
+          type: number
+      required:
+      - budget
+      - creationDate
+      - email
+      - name
+      - password
+      - qtyWasted
+      - surname
+      - userId
+      type: object
+    UpdateUserRequest:
+      example:
+        name: John
+        surname: Doe
+        email: john.doe@example.com
+      properties:
+        name:
+          example: John
+          type: string
+        surname:
+          example: Doe
+          type: string
+        email:
+          example: john.doe@example.com
+          format: email
+          type: string
+      type: object
+    CreateUserRequest:
+      example:
+        name: John
+        surname: Doe
+        email: john.doe@example.com
+        password: securepassword123
+      properties:
+        name:
+          example: John
+          type: string
+        surname:
+          example: Doe
+          type: string
+        email:
+          example: john.doe@example.com
+          format: email
+          type: string
+        password:
+          example: securepassword123
+          format: password
+          type: string
+      required:
+      - email
+      - name
+      - password
+      - surname
+      type: object
+    UserGroupResponse:
+      example:
+        group: ADMIN
+      properties:
+        group:
+          $ref: "#/components/schemas/UserGroup"
+      type: object
+    UpdatePasswordRequest:
+      example:
+        password: newSecurePassword123
+      properties:
+        password:
+          example: newSecurePassword123
+          format: password
+          type: string
+      required:
+      - password
+      type: object
+    UserResponse:
+      example:
+        userId: 123e4567-e89b-12d3-a456-426614174000
+        name: John
+        surname: Doe
+        email: john.doe@example.com
+        group: ADMIN
+        creationDate: 2024-06-05T12:00:00Z
+        budget: 1000.0
+        qtyWasted: 500.0
+      properties:
+        userId:
+          example: 123e4567-e89b-12d3-a456-426614174000
+          format: uuid
+          type: string
+        name:
+          example: John
+          type: string
+        surname:
+          example: Doe
+          type: string
+        email:
+          example: john.doe@example.com
+          format: email
+          type: string
+        group:
+          $ref: "#/components/schemas/UserGroup"
+        creationDate:
+          example: 2024-06-05T12:00:00Z
+          format: date-time
+          type: string
+        budget:
+          example: 1000.0
+          format: double
+          type: number
+        qtyWasted:
+          example: 500.0
+          format: double
+          type: number
+      type: object
+    UserGroup:
+      enum:
+      - ADMIN
+      - USER
+      example: ADMIN
+      type: string
+    UpdateGroupUser:
+      example:
+        group: ADMIN
+      properties:
+        group:
+          $ref: "#/components/schemas/UserGroup"
+      required:
+      - group
+      type: object
+    LoginRequest:
+      example:
+        email: john.doe@example.com
+        password: securepassword123
+      properties:
+        email:
+          example: john.doe@example.com
+          format: email
+          type: string
+        password:
+          example: securepassword123
+          format: password
+          type: string
+      required:
+      - email
+      - password
+      type: object
+    LoginResponse:
+      example:
+        accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+        tokenType: Bearer
+        expiresIn: 3600
+        message: Login successful.
+      properties:
+        accessToken:
+          description: JWT access token.
+          example: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+          type: string
+        tokenType:
+          description: Type of authentication token.
+          example: Bearer
+          type: string
+        expiresIn:
+          description: Token expiration time in seconds.
+          example: 3600
+          type: integer
+        message:
+          example: Login successful.
+          type: string
+      required:
+      - accessToken
+      - expiresIn
+      - tokenType
+      type: object
+    UserBudgetResponse:
+      example:
+        userId: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        budget: 1000.0
+        qtyWasted: 250.0
+        availableBudget: 750.0
+      properties:
+        userId:
+          format: uuid
+          type: string
+        budget:
+          example: 1000.0
+          format: double
+          type: number
+        qtyWasted:
+          example: 250.0
+          format: double
+          type: number
+        availableBudget:
+          example: 750.0
+          format: double
+          type: number
+      type: object
+    UpdateBudgetRequest:
+      example:
+        budget: 1000.0
+      properties:
+        budget:
+          example: 1000.0
+          format: double
+          minimum: 0
+          type: number
+      required:
+      - budget
+      type: object
+    UpdateQtyWasted:
+      description: Sets the absolute qtyWasted value.
+      example:
+        qtyWasted: 250.0
+      properties:
+        qtyWasted:
+          example: 250.0
+          format: double
+          minimum: 0
+          type: number
+      required:
+      - qtyWasted
+      type: object
+    QtyWastedResponse:
+      example:
+        userId: 046b6c7f-0b8a-43b9-b35d-6489e6daee91
+        qtyWasted: 275.0
+      properties:
+        userId:
+          format: uuid
+          type: string
+        qtyWasted:
+          example: 275.0
+          format: double
+          type: number
+      type: object
+    MessageResponse:
+      example:
+        message: Operation completed successfully.
+      properties:
+        message:
+          example: Operation completed successfully.
+          type: string
+      type: object
+    Error:
+      example:
+        code: 400
+        message: Invalid request parameters.
+      properties:
+        code:
+          example: 400
+          format: int32
+          type: integer
+        message:
+          example: Invalid request parameters.
+          type: string
+      type: object
+  securitySchemes:
+    bearerAuth:
+      bearerFormat: JWT
+      scheme: bearer
+      type: http

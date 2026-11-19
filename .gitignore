@@ -1,0 +1,13 @@
+# Ignorar carpeta target para evitar fallos de compilación
+/Category/target/
+/Bills/target/
+/Users/target/
+/Category/.idea/
+/Bills/.idea/
+/Users/.idea/
+
+
+# Ignorar archivos de metadatos
+.DS_Store
+**/.DS_Store
+
