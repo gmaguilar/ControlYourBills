@@ -1,0 +1,12 @@
+# Ignore específico para frontend/Dockerfile (el contexto es la raíz del repo)
+**/node_modules
+**/.DS_Store
+.git
+frontend/dist
+frontend/.angular
+frontend/coverage
+frontend/src/app/api
+**/target
+**/.idea
+Fase 1
+*.pdf

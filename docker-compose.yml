@@ -1,0 +1,223 @@
+# Docker Compose para levantar todos los servicios de ControlBills.
+#
+# docker compose up -d --build -> Arranca todo
+# docker compose down -> Detiene y elimina todos los servicios
+# docker compose logs -f -> Muestra los logs de todos los servicios en tiempo real
+# docker compose ps -> Muestra el estado de todos los servicios
+# docker compose stop -> Detiene todos los servicios sin eliminarlos
+# docker compose restart -> Reinicia todos los servicios
+# docker compose build -> Construye o reconstruye los servicios
+#
+
+name: controlbills
+
+x-logging: &logging # Configuración de logging para los servicios
+  driver: "json-file"
+  options:
+    max-size: "10m" # Tamaño máximo de cada archivo de log
+    max-file: "3" # Número máximo de archivos de log a mantener
+
+services:
+  # Base de datos
+  users-db-postgres: # Servicio de base de datos PostgreSQL para los usuarios
+    image: postgres:17
+    container_name: users-db-postgres
+    restart: unless-stopped
+    environment: # Variables de entorno para la configuración de la base de datos
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-Postgres12345}
+      POSTGRES_DB: users
+    volumes:
+      - postgres_data:/var/lib/postgresql/data # Volumen persistente para los datos de PostgreSQL
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin"] # Comprueba si la base de datos está lista
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    
+    networks:
+      - users-db-net # Red privada para la base de datos de usuarios. Solo el backend Users puede acceder a ella.
+    logging: *logging
+  
+  category-db-mysql:
+    image: mysql:8.4
+    container_name: category-db-mysql
+    restart: unless-stopped
+    environment: # Variables de entorno para la configuración de la base de datos MySQL
+      MYSQL_DATABASE: categories-db-mysql
+      MYSQL_USER: admin
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-Mysql12345}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-MySQL12345}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck: # Comprueba si la base de datos MySQL está lista
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p\"$${MYSQL_ROOT_PASSWORD}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: # Red privada para la base de datos de categorías. Solo el backend Categories puede acceder a ella.
+      - category-db-net
+    logging: *logging
+
+  bills-db-oracle: # Servicio de base de datos Oracle para las facturas
+    image: gvenzl/oracle-free:23.26.3
+    container_name: bills-db-oracle
+    restart: unless-stopped
+    environment: # Variables de entorno para la configuración de la base de datos Oracle
+      ORACLE_PASSWORD: ${ORACLE_PASSWORD:-Oracle12345}
+    volumes:
+      - oracle_data:/opt/oracle/oradata
+      # Crea el usuario BILLS_APP solo en el primer arranque (volumen vacío)
+      - ./Bills/scripts:/container-entrypoint-initdb.d:ro
+    healthcheck: # Comprueba si la base de datos Oracle está lista
+      test: ["CMD-SHELL", "healthcheck.sh"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 120s   # la primera inicialización de Oracle tarda varios minutos
+    networks: # Red privada para la base de datos de facturas. Solo el backend Bills puede acceder a ella.
+      - bills-db-net
+    logging: *logging
+  
+  # Proyectos backend - Proyectos spring.
+
+  users-service: # Servicio backend para la gestión de usuarios
+    build:
+      context: .
+      dockerfile: Users/Dockerfile
+    image: controlbills/users-service:1.0.0
+    container_name: users-service
+    restart: unless-stopped
+    environment: # Variables de entorno para la configuración del servicio de usuarios
+      SPRING_DATASOURCE_URL: jdbc:postgresql://users-db-postgres:5432/users
+      SPRING_DATASOURCE_USERNAME: admin
+      USERS_DB_PASSWORD: ${POSTGRES_PASSWORD:-Postgres12345}
+    depends_on: # Asegura que el servicio de usuarios solo se inicie después de que la base de datos esté lista
+      users-db-postgres: # Espera a que la base de datos de usuarios esté lista
+        condition: service_healthy # Espera a que la base de datos de usuarios esté lista antes de iniciar el servicio de usuarios
+    networks: # Red privada para el servicio de usuarios y backend
+      - users-db-net
+      - backend-net
+    healthcheck:
+      # Cualquier respuesta HTTP (404/401) indica que la app responde
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:8084/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    logging: *logging # Configuración de logging para el servicio de usuarios.
+
+  category-service:
+    build:
+      context: .
+      dockerfile: Category/Dockerfile
+    image: controlbills/category-service:1.0.0
+    container_name: category-service
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://category-db-mysql:3306/categories-db-mysql?connectionTimeZone=UTC
+      SPRING_DATASOURCE_USERNAME: admin
+      CATEGORY_DB_PASSWORD: ${MYSQL_PASSWORD:-Mysql12345}
+      BILLS_BASE_URL: http://bills-service:8082
+    depends_on:
+      category-db-mysql:
+        condition: service_healthy
+    networks:
+      - backend-net
+      - category-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:8086/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    logging: *logging
+
+  bills-service:
+    build:
+      context: .
+      dockerfile: Bills/Dockerfile
+    image: controlbills/bills-service:1.0.0
+    container_name: bills-service
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:oracle:thin:@bills-db-oracle:1521/FREEPDB1
+      SPRING_DATASOURCE_USERNAME: BILLS_APP
+      # Debe coincidir con Bills/scripts/create-user.sql
+      BILLS_DB_PASSWORD: ${BILLS_DB_PASSWORD:-BillsApp12345}
+      USERS_BASE_URL: http://users-service:8084
+      CATEGORY_BASE_URL: http://category-service:8086
+    depends_on:
+      bills-db-oracle:
+        condition: service_healthy
+    networks:
+      - backend-net
+      - bills-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:8082/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s   # Oracle + Flyway tardan más
+    logging: *logging
+
+  frontend:
+    build: # Construcción del contenedor del frontend
+      context: . 
+      dockerfile: frontend/Dockerfile
+    image: controlbills/frontend:1.0.0
+    container_name: controlbills-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    environment: # Variables de entorno para el frontend
+      USERS_HOST: users-service # Host del servicio de usuarios
+      USERS_PORT: "8084" # Puerto del servicio de usuarios
+      BILLS_HOST: bills-service # Host del servicio de facturas
+      BILLS_PORT: "8082" # Puerto del servicio de facturas
+      CATEGORY_HOST: category-service # Host del servicio de categorías
+      CATEGORY_PORT: "8086" # Puerto del servicio de categorías
+
+    depends_on: # Dependencias del frontend. Debe esperar a que los servicios estén levantados y oK para poder funcionar correctamente.
+      users-service:
+        condition: service_healthy
+      category-service:
+        condition: service_healthy
+      bills-service:
+        condition: service_healthy
+    networks:
+      - backend-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    logging: *logging
+
+
+# Mismos volúmenes que los docker-compose de cada carpeta
+volumes:
+  postgres_data: # Volumen para la base de datos PostgreSQL de usuarios
+    name: users_postgres_data # Nombre del volumen para la base de datos PostgreSQL de usuarios
+  mysql_data: # Volumen para la base de datos MySQL de categorías
+    name: category_mysql_data # Nombre del volumen para la base de datos MySQL de categorías
+  oracle_data: # Volumen para la base de datos Oracle de facturas
+    name: bills_oracle_data # Nombre del volumen para la base de datos Oracle de facturas
+
+# Creamos la red propia para asegurar la comunicación. 
+# Las redes de las bases de datos serán internas, para garantizar la seguridad y el aislamiento de cada servicio de base de datos.
+# Definimos las redes necesarias para la comunicación entre los servicios y las bases de datos.
+networks:
+  backend-net:
+    name: controlbills-net
+  users-db-net:
+    name: controlbills-net-users-db
+    internal: true
+  category-db-net:
+    name: controlbills-net-category-db
+    internal: true
+  bills-db-net:
+    name: controlbills-net-bills-db
+    internal: true

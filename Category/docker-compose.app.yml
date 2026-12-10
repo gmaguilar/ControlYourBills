@@ -1,0 +1,43 @@
+# Backend Category (category-service). La BD está en Category/docker-compose.yml.
+# Requiere las redes externas controlbills-backend-net y controlbills-category-db-net.
+# Levanta solo la aplicación de Category, sin la base de datos ni otros servicios. 
+# La base de datos debe levantarse por separado usando Category/docker-compose.yml.
+name: controlbills-category-app
+
+services:
+  category-service:
+    build:
+      context: ..
+      dockerfile: Category/Dockerfile
+    image: controlbills/category-service:1.0.0
+    container_name: category-service
+    restart: unless-stopped
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://category-db-mysql:3306/categories-db-mysql?connectionTimeZone=UTC
+      SPRING_DATASOURCE_USERNAME: admin
+      CATEGORY_DB_PASSWORD: ${CATEGORY_DB_PASSWORD:-Mysql12345}  # = MYSQL_PASSWORD de Category/docker-compose.yml
+      BILLS_BASE_URL: http://bills-service:8082
+    # ports:
+    #   - "127.0.0.1:8086:8086"
+    networks:
+      - backend-net
+      - category-db-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -o /dev/null http://localhost:8086/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  backend-net:
+    name: controlbills-backend-net
+    external: true
+  category-db-net:
+    name: controlbills-category-db-net
+    external: true
